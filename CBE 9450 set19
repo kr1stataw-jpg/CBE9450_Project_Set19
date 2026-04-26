@@ -1,0 +1,196 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.integrate import solve_ivp
+
+# ==========================================================
+# Set 19 parameters
+# ==========================================================
+T0_set = 620.0          # K
+U_set = 90.0            # kcal / m^2 hr K
+u_set = 3800.0          # m / hr
+D_tube_inch = 1.0       # inch
+
+D_tube_m = D_tube_inch * 0.0254
+R_tube = D_tube_m / 2.0
+
+# ==========================================================
+# Constants from Soria Lopez et al.
+# ==========================================================
+M = 29.48
+P_total = 1.0
+rho_b = 1300.0
+rho_g = 1.293
+Cp_g = 0.2498
+Cp_c = 0.3108
+a = 13636.0
+b = 19.83
+delta_H = -307000.0
+pB0 = 0.208
+L = 2.0
+n_tubes = 3000
+
+# ==========================================================
+# ODE system
+# y[0] = pA [atm]
+# y[1] = T [K]
+# y[2] = Tc [K]
+# ==========================================================
+def reactor_odes(z, y, Wc, U_current=U_set, u_current=u_set):
+    pA, T, Tc = y
+    pA = max(pA, 0.0)
+
+    r = np.exp(-a / T + b) * pA * pB0
+
+    dpA_dz = -(M * P_total * rho_b / (u_current * rho_g)) * r
+
+    reaction_heat = ((-delta_H) * rho_b / (u_current * rho_g * Cp_g)) * r
+    heat_removal = (2.0 * U_current / (u_current * Cp_g * rho_g * R_tube)) * (T - Tc)
+
+    dT_dz = reaction_heat - heat_removal
+
+    dTc_dz = (2.0 * np.pi * R_tube * n_tubes * U_current / (Wc * Cp_c)) * (T - Tc)
+
+    return [dpA_dz, dT_dz, dTc_dz]
+
+# ==========================================================
+# Solver with stop conditions
+# ==========================================================
+def solve_reactor(pA0, T0, Wc, U_current=U_set, u_current=u_set):
+    y0 = [pA0, T0, T0]
+
+    def event_runaway(z, y):
+        return 900.0 - y[1]       # stop when T reaches 900 K
+    event_runaway.terminal = True
+    event_runaway.direction = -1
+
+    def event_pA_zero(z, y):
+        return y[0] - 1e-6        # stop when pA is almost zero
+    event_pA_zero.terminal = True
+    event_pA_zero.direction = -1
+
+    sol = solve_ivp(
+        fun=lambda z, y: reactor_odes(z, y, Wc, U_current, u_current),
+        t_span=(0, L),
+        y0=y0,
+        method="BDF",
+        dense_output=True,
+        events=[event_runaway, event_pA_zero],
+        max_step=0.002,
+        rtol=1e-7,
+        atol=1e-9
+    )
+
+    z_end = sol.t[-1]
+    z = np.linspace(0, z_end, 500)
+    y = sol.sol(z)
+
+    return z, y[0], y[1], y[2], sol
+
+# ==========================================================
+# Fig. 1: T vs z for different coolant flows
+# ==========================================================
+pA0_base = 0.014
+Wc_values = [20, 30, 40, 60, 100, 200, 1e6]
+
+plt.figure(figsize=(7, 5))
+
+for Wc in Wc_values:
+    z, pA, T, Tc, sol = solve_reactor(pA0_base, T0_set, Wc)
+    label = "Wc = infinity" if Wc > 1e5 else f"Wc = {Wc:g}"
+    plt.plot(z, T, label=label)
+
+plt.xlabel("z [m]")
+plt.ylabel("T [K]")
+plt.title("Fig. 1: T vs z for Various Coolant Flows - Set 19")
+plt.legend()
+plt.grid(True)
+plt.tight_layout()
+plt.show()
+
+# ==========================================================
+# Fig. 2: pA vs T for fixed T0 and different pA0
+# ==========================================================
+Wc_fixed = 60.0
+pA0_values = np.linspace(0.004, 0.016, 25)
+
+plt.figure(figsize=(7, 5))
+
+for pA0 in pA0_values:
+    z, pA, T, Tc, sol = solve_reactor(pA0, T0_set, Wc_fixed)
+    plt.plot(T, pA, linewidth=0.9)
+
+plt.xlabel("T [K]")
+plt.ylabel("pA [atm]")
+plt.title("Fig. 2: pA vs T Diagram - Set 19")
+plt.grid(True)
+plt.tight_layout()
+plt.show()
+
+# ==========================================================
+# Fig. 3a: Tc vs z, varying pA0 and T0
+# ==========================================================
+conditions = [
+    (0.008, 620),
+    (0.010, 620),
+    (0.012, 620),
+    (0.008, 625),
+    (0.010, 625),
+    (0.012, 625),
+    (0.008, 630),
+    (0.010, 630),
+    (0.012, 630),
+]
+
+plt.figure(figsize=(7, 5))
+
+for pA0, T0 in conditions:
+    z, pA, T, Tc, sol = solve_reactor(pA0, T0, Wc_fixed)
+    plt.plot(z, Tc, label=f"pA0={pA0:.3f}, T0={T0:.0f}K")
+
+plt.xlabel("z [m]")
+plt.ylabel("Tc [K]")
+plt.title("Fig. 3a: Tc vs z for Varying Initial Conditions - Set 19")
+plt.legend(fontsize=8)
+plt.grid(True)
+plt.tight_layout()
+plt.show()
+
+# ==========================================================
+# Fig. 3b: pA vs z, varying pA0 and T0
+# corrected according to instructor email
+# ==========================================================
+plt.figure(figsize=(7, 5))
+
+for pA0, T0 in conditions:
+    z, pA, T, Tc, sol = solve_reactor(pA0, T0, Wc_fixed)
+    plt.plot(z, pA, label=f"pA0={pA0:.3f}, T0={T0:.0f}K")
+
+plt.xlabel("z [m]")
+plt.ylabel("pA [atm]")
+plt.title("Fig. 3b: pA vs z for Varying Initial Conditions - Set 19")
+plt.legend(fontsize=8)
+plt.grid(True)
+plt.tight_layout()
+plt.show()
+
+# ==========================================================
+# Base case hotspot result
+# ==========================================================
+z, pA, T, Tc, sol = solve_reactor(pA0_base, T0_set, Wc_fixed)
+
+Tmax = np.max(T)
+z_hotspot = z[np.argmax(T)]
+
+print("Base case results:")
+print(f"Set 19: T0 = {T0_set} K, U = {U_set} kcal/m^2 hr K, u = {u_set} m/hr, D = {D_tube_inch} inch")
+print(f"pA0 = {pA0_base} atm, Wc = {Wc_fixed} kg/s")
+print(f"Tmax = {Tmax:.2f} K")
+print(f"Hotspot location z = {z_hotspot:.3f} m")
+print(f"Outlet/stop pA = {pA[-1]:.5f} atm")
+print(f"Outlet/stop T = {T[-1]:.2f} K")
+print(f"Outlet/stop Tc = {Tc[-1]:.2f} K")
+
+if sol.status == 1:
+    print("Integration stopped early due to runaway temperature or pA nearly zero.")
+else:
+    print("Integration reached full reactor length.")
